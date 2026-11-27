@@ -4,7 +4,14 @@ import com.scanner.backend.service.ScannerService;
 
 import java.awt.Desktop;
 import java.io.File;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.net.SocketException;
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,6 +68,9 @@ public class WebLauncher {
             System.out.println("===============================================================================");
             System.out.println(" 📄 Document Scanner Web Studio (Chrome Interface)");
             System.out.println(" Running at: " + url);
+            for (String lanUrl : getLanUrls(port)) {
+                System.out.println(" LAN access: " + lanUrl);
+            }
             System.out.println(" Hardware:  " + (scannerService.isGpuAccelerated() ? "⚡ GPU Active (OpenGL 3.3 Shader FBO)" : "⚙ CPU Fallback (OpenCV)"));
             System.out.println(" Opening in Google Chrome...");
             System.out.println("===============================================================================");
@@ -74,6 +84,28 @@ public class WebLauncher {
             LOGGER.severe("Web server error: " + e.getMessage());
             e.printStackTrace();
         }
+    }
+
+    private static List<String> getLanUrls(int port) throws SocketException {
+        List<String> urls = new ArrayList<>();
+        Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+        while (interfaces != null && interfaces.hasMoreElements()) {
+            NetworkInterface networkInterface = interfaces.nextElement();
+            if (!networkInterface.isUp() || networkInterface.isLoopback()) {
+                continue;
+            }
+            Enumeration<InetAddress> addresses = networkInterface.getInetAddresses();
+            while (addresses.hasMoreElements()) {
+                InetAddress address = addresses.nextElement();
+                if (address instanceof Inet4Address && !address.isLoopbackAddress() && !address.isLinkLocalAddress()) {
+                    urls.add("http://" + address.getHostAddress() + ":" + port);
+                }
+            }
+        }
+        if (urls.isEmpty()) {
+            urls.add("LAN address not detected; find this computer's IPv4 address and use http://<address>:" + port);
+        }
+        return urls;
     }
 
     private static void openInChrome(String url) {

@@ -3,6 +3,9 @@
  */
 
 const state = {
+    pages: [],
+    currentPageId: null,
+    nextPageId: 1,
     originalImg: null,
     scannedImgSrc: null,
     corners: null, // { tl, tr, br, bl }
@@ -41,7 +44,36 @@ const statusSpinner = document.getElementById('statusSpinner');
 const origMeta = document.getElementById('origMeta');
 const scannedMeta = document.getElementById('scannedMeta');
 const sampleSelect = document.getElementById('sampleSelect');
+const btnAddPage = document.getElementById('btnAddPage');
+const pageCount = document.getElementById('pageCount');
+const addPagePanel = document.getElementById('addPagePanel');
+const btnAddPageClose = document.getElementById('btnAddPageClose');
+const btnAddPageCamera = document.getElementById('btnAddPageCamera');
+const btnAddPagePhoneCamera = document.getElementById('btnAddPagePhoneCamera');
+const btnAddPageFile = document.getElementById('btnAddPageFile');
+const addPageFileInput = document.getElementById('addPageFileInput');
+const addPagePhoneInput = document.getElementById('addPagePhoneInput');
+const addPageSampleSelect = document.getElementById('addPageSampleSelect');
+const btnAddPageSample = document.getElementById('btnAddPageSample');
 const fileInput = document.getElementById('fileInput');
+const phoneCameraInput = document.getElementById('phoneCameraInput');
+const cameraPanel = document.getElementById('cameraPanel');
+const cameraVideo = document.getElementById('cameraVideo');
+const cameraSnapshot = document.getElementById('cameraSnapshot');
+const cameraStatus = document.getElementById('cameraStatus');
+const btnCamera = document.getElementById('btnCamera');
+const btnCameraClose = document.getElementById('btnCameraClose');
+const btnSwitchCamera = document.getElementById('btnSwitchCamera');
+const btnCapture = document.getElementById('btnCapture');
+const btnRetake = document.getElementById('btnRetake');
+const btnUsePhoto = document.getElementById('btnUsePhoto');
+let cameraStream = null;
+let cameraDevices = [];
+let cameraDeviceIndex = -1;
+let capturedCameraBlob = null;
+let capturedCameraUrl = null;
+let cameraRequestId = 0;
+let cameraAddPage = false;
 
 const btnAutoDetect = document.getElementById('btnAutoDetect');
 const btnRescan = document.getElementById('btnRescan');
@@ -107,30 +139,86 @@ function setBusy(busy, msg) {
 
 // === Event Listeners ===
 function initEvents() {
+    btnAddPage.addEventListener('click', () => addPagePanel.showModal());
+    btnAddPageClose.addEventListener('click', () => addPagePanel.close());
+    addPagePanel.addEventListener('click', (event) => {
+        if (event.target === addPagePanel) addPagePanel.close();
+    });
+
+    btnAddPageCamera.addEventListener('click', () => {
+        addPagePanel.close();
+        cameraAddPage = true;
+        openCameraPanel();
+    });
+
+    btnAddPagePhoneCamera.addEventListener('click', () => addPagePhoneInput.click());
+    btnAddPageFile.addEventListener('click', () => addPageFileInput.click());
+    addPageFileInput.addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (file) {
+            addPagePanel.close();
+            uploadFile(file, { addPage: true, label: file.name });
+        }
+        addPageFileInput.value = '';
+    });
+    addPagePhoneInput.addEventListener('change', (event) => {
+        const file = event.target.files[0];
+        if (file) {
+            addPagePanel.close();
+            uploadFile(file, { addPage: true, label: file.name });
+        }
+        addPagePhoneInput.value = '';
+    });
+    addPageSampleSelect.addEventListener('change', () => {
+        btnAddPageSample.disabled = !addPageSampleSelect.value;
+    });
+    btnAddPageSample.addEventListener('click', () => {
+        const sampleName = addPageSampleSelect.value;
+        if (!sampleName) return;
+        addPagePanel.close();
+        loadSample(sampleName, { addPage: true, label: sampleName });
+        addPageSampleSelect.value = '';
+        btnAddPageSample.disabled = true;
+    });
+
     // Sample select
     sampleSelect.addEventListener('change', async () => {
         const sampleName = sampleSelect.value;
         if (!sampleName) return;
-        setBusy(true, `Loading sample ${sampleName}...`);
-        try {
-            const res = await fetch('/api/load-sample', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sampleName })
-            });
-            const data = await res.json();
-            handleScanResponse(data);
-        } catch (e) {
-            alert('Failed to load sample: ' + e);
-        } finally {
-            setBusy(false);
-        }
+        loadSample(sampleName, { label: sampleName });
     });
 
     // File input
     fileInput.addEventListener('change', async (e) => {
         const file = e.target.files[0];
         if (file) uploadFile(file);
+    });
+
+    phoneCameraInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) uploadFile(file);
+        phoneCameraInput.value = '';
+    });
+
+    btnCamera.addEventListener('click', openCameraPanel);
+    btnCameraClose.addEventListener('click', closeCameraPanel);
+    btnSwitchCamera.addEventListener('click', switchCamera);
+    btnCapture.addEventListener('click', captureCameraFrame);
+    btnRetake.addEventListener('click', retakeCameraPhoto);
+    btnUsePhoto.addEventListener('click', useCameraPhoto);
+    cameraPanel.addEventListener('click', (event) => {
+        if (event.target === cameraPanel) closeCameraPanel();
+    });
+    cameraPanel.addEventListener('close', () => {
+        cameraRequestId++;
+        stopCameraStream();
+        resetCameraCapture();
+        cameraAddPage = false;
+        cameraStatus.classList.remove('error');
+    });
+    window.addEventListener('pagehide', () => {
+        cameraRequestId++;
+        stopCameraStream();
     });
 
     // Drag and drop
@@ -303,7 +391,24 @@ async function rotate(degrees) {
     }
 }
 
-function uploadFile(file) {
+async function loadSample(sampleName, options = {}) {
+    setBusy(true, `Loading sample ${sampleName}...`);
+    try {
+        const res = await fetch('/api/load-sample', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sampleName })
+        });
+        const data = await res.json();
+        handleScanResponse(data, options);
+    } catch (error) {
+        alert('Failed to load sample: ' + error);
+    } finally {
+        setBusy(false);
+    }
+}
+
+function uploadFile(file, options = {}) {
     const reader = new FileReader();
     reader.onload = async (e) => {
         const base64 = e.target.result;
@@ -315,7 +420,7 @@ function uploadFile(file) {
                 body: JSON.stringify({ data: base64, filename: file.name })
             });
             const data = await res.json();
-            handleScanResponse(data);
+            handleScanResponse(data, { ...options, label: options.label || file.name });
         } catch (err) {
             alert('Upload failed: ' + err);
         } finally {
@@ -323,6 +428,163 @@ function uploadFile(file) {
         }
     };
     reader.readAsDataURL(file);
+}
+
+async function openCameraPanel() {
+    if (!cameraPanel.open) cameraPanel.showModal();
+    cameraStatus.textContent = 'Starting camera...';
+    cameraStatus.classList.remove('error');
+    resetCameraCapture();
+
+    if (!window.isSecureContext) {
+        setCameraError('Live camera requires a secure context (HTTPS or localhost). Use "Open phone camera" for this plain-HTTP address.');
+        return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setCameraError('Live camera is unavailable in this browser. Use the "Open phone camera" button to take or select a photo.');
+        return;
+    }
+
+    await startCameraStream();
+}
+
+async function startCameraStream(deviceId) {
+    const requestId = ++cameraRequestId;
+    stopCameraStream();
+    btnCapture.disabled = true;
+    btnSwitchCamera.disabled = true;
+    const video = deviceId
+        ? { deviceId: { exact: deviceId }, width: { ideal: 3840 }, height: { ideal: 2160 } }
+        : { facingMode: { ideal: 'environment' }, width: { ideal: 3840 }, height: { ideal: 2160 } };
+
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video, audio: false });
+        if (requestId !== cameraRequestId || cameraPanel.hidden) {
+            stream.getTracks().forEach(track => track.stop());
+            return;
+        }
+        cameraStream = stream;
+        cameraVideo.srcObject = cameraStream;
+        cameraVideo.hidden = false;
+        await cameraVideo.play();
+        if (requestId !== cameraRequestId || cameraPanel.hidden) return;
+        cameraDevices = (await navigator.mediaDevices.enumerateDevices())
+            .filter(device => device.kind === 'videoinput');
+        const activeDeviceId = cameraStream.getVideoTracks()[0].getSettings().deviceId;
+        cameraDeviceIndex = cameraDevices.findIndex(device => device.deviceId === activeDeviceId);
+        if (cameraDeviceIndex < 0 && cameraDevices.length) cameraDeviceIndex = 0;
+        btnSwitchCamera.hidden = cameraDevices.length < 2;
+        btnSwitchCamera.disabled = cameraDevices.length < 2;
+        btnCapture.disabled = false;
+        cameraStatus.textContent = 'Camera ready. Position the document and capture a full-resolution frame.';
+        cameraStatus.classList.remove('error');
+    } catch (error) {
+        if (requestId !== cameraRequestId || cameraPanel.hidden) return;
+        stopCameraStream();
+        btnSwitchCamera.hidden = true;
+        setCameraError(cameraErrorMessage(error));
+    }
+}
+
+async function switchCamera() {
+    if (cameraDevices.length < 2) return;
+    cameraDeviceIndex = (cameraDeviceIndex + 1) % cameraDevices.length;
+    resetCameraCapture();
+    cameraStatus.textContent = 'Switching camera...';
+    await startCameraStream(cameraDevices[cameraDeviceIndex].deviceId);
+}
+
+async function captureCameraFrame() {
+    if (!cameraVideo.videoWidth || !cameraVideo.videoHeight) {
+        setCameraError('The camera has not produced a frame yet. Wait a moment and try again.');
+        return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = cameraVideo.videoWidth;
+    canvas.height = cameraVideo.videoHeight;
+    canvas.getContext('2d').drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+    try {
+        capturedCameraBlob = await new Promise((resolve, reject) => {
+            canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Could not capture a camera frame.')), 'image/jpeg', 0.95);
+        });
+        capturedCameraUrl = URL.createObjectURL(capturedCameraBlob);
+        cameraSnapshot.src = capturedCameraUrl;
+        cameraSnapshot.hidden = false;
+        cameraVideo.hidden = true;
+        btnCapture.disabled = true;
+        btnRetake.disabled = false;
+        btnUsePhoto.disabled = false;
+        cameraStatus.textContent = `Captured ${canvas.width} × ${canvas.height} pixels. Choose Use Photo to scan it.`;
+        cameraStatus.classList.remove('error');
+    } catch (error) {
+        setCameraError(error.message);
+    }
+}
+
+function retakeCameraPhoto() {
+    resetCameraCapture();
+    cameraVideo.hidden = false;
+    btnCapture.disabled = !cameraStream;
+    cameraStatus.textContent = 'Position the document and capture another frame.';
+}
+
+function useCameraPhoto() {
+    if (!capturedCameraBlob) return;
+    const file = new File([capturedCameraBlob], `camera_capture_${Date.now()}.jpg`, { type: capturedCameraBlob.type || 'image/jpeg' });
+    const addPage = cameraAddPage;
+    closeCameraPanel();
+    uploadFile(file, { addPage, label: file.name });
+}
+
+function resetCameraCapture() {
+    if (capturedCameraUrl) URL.revokeObjectURL(capturedCameraUrl);
+    capturedCameraUrl = null;
+    capturedCameraBlob = null;
+    cameraSnapshot.removeAttribute('src');
+    cameraSnapshot.hidden = true;
+    cameraVideo.hidden = false;
+    btnRetake.disabled = true;
+    btnUsePhoto.disabled = true;
+    btnCapture.disabled = true;
+}
+
+function stopCameraStream() {
+    if (cameraStream) {
+        cameraStream.getTracks().forEach(track => track.stop());
+        cameraStream = null;
+    }
+    cameraVideo.srcObject = null;
+}
+
+function closeCameraPanel() {
+    cameraRequestId++;
+    stopCameraStream();
+    resetCameraCapture();
+    if (cameraPanel.open) cameraPanel.close();
+    cameraStatus.classList.remove('error');
+}
+
+function setCameraError(message) {
+    cameraStatus.textContent = message;
+    cameraStatus.classList.add('error');
+    btnCapture.disabled = true;
+}
+
+function cameraErrorMessage(error) {
+    if (error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError') {
+        return 'Camera permission was denied. Allow camera access in your browser settings, then try again.';
+    }
+    if (error.name === 'NotFoundError' || error.name === 'DevicesNotFoundError') {
+        return 'No camera was found on this device. Use "Open phone camera" to choose or take an image.';
+    }
+    if (error.name === 'NotReadableError' || error.name === 'TrackStartError') {
+        return 'The camera is in use by another app or could not be started. Close other camera apps and try again.';
+    }
+    if (error.name === 'SecurityError') {
+        return 'The browser blocked camera access because this page is not secure. Use HTTPS or "Open phone camera".';
+    }
+    return `Could not start the camera: ${error.message || error.name || 'unknown error'}. Use "Open phone camera" as a fallback.`;
 }
 
 async function extractOcrText() {
@@ -459,12 +721,13 @@ function setOcrMessage(message, type) {
 }
 
 // === Response Handler ===
-function handleScanResponse(data) {
+function handleScanResponse(data, options = {}) {
     if (!data.success) {
         alert(data.error || 'Operation failed');
         return;
     }
 
+    storePageResult(data, options);
     statusText.textContent = data.statusMessage || 'Complete';
     timingText.textContent = `${data.processingTimeMs} ms`;
 
@@ -503,6 +766,23 @@ function handleScanResponse(data) {
         setOcrMessage('Scanned output ready. Select Extract Text to run offline OCR.', '');
         updateOcrOutputButtons();
     }
+}
+
+function storePageResult(data, { addPage = false, label = '' } = {}) {
+    let page = state.pages.find(candidate => candidate.id === state.currentPageId);
+    if (addPage || !page) {
+        page = {
+            id: state.nextPageId++,
+            label: label || `Page ${state.pages.length + 1}`,
+            result: data
+        };
+        state.pages.push(page);
+        state.currentPageId = page.id;
+    } else {
+        page.label = label || page.label;
+        page.result = data;
+    }
+    pageCount.textContent = `${state.pages.length} ${state.pages.length === 1 ? 'page' : 'pages'}`;
 }
 
 function enableControls(enable) {

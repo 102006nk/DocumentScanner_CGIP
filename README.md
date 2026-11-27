@@ -134,3 +134,8 @@ Or run the convenient launcher script:
 - **Windows**: Double-click `run.bat` or run `.\run.ps1` in PowerShell
 - **macOS / Linux**: `./run.sh`
 
+### Open the web scanner from a phone
+1. Start the web app on the computer connected to your Wi-Fi. At startup, copy the printed **LAN access** URL (for example, `http://192.168.1.25:8080`).
+2. Connect the phone to the same Wi-Fi and open that URL in its browser. Allow the computer's firewall to accept connections on port 8080 if prompted.
+3. Use **Open phone camera** to take or select a photo. Camera capture through the browser's live preview requires HTTPS or localhost; ordinary HTTP LAN addresses use the phone camera file-input fallback.
+

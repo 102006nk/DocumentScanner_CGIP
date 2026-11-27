@@ -7,7 +7,6 @@ import com.sun.net.httpserver.HttpServer;
 
 import java.io.File;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.concurrent.ExecutorService;
 import java.util.logging.Logger;
@@ -32,7 +31,7 @@ public class WebServer {
     }
 
     public synchronized void start() throws IOException {
-        server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+        server = HttpServer.create(new InetSocketAddress("0.0.0.0", port), 0);
         server.setExecutor(scannerExecutor);
 
         // Contexts
@@ -40,7 +39,7 @@ public class WebServer {
         server.createContext("/", new StaticFileHandler());
 
         server.start();
-        LOGGER.info("Document Scanner Web Studio started at http://localhost:" + port);
+        LOGGER.info("Document Scanner Web Studio listening on 0.0.0.0:" + port);
     }
 
     public synchronized void stop() {

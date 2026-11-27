@@ -28,9 +28,17 @@
                 <option value="sample_multi_doc.jpg">Multi-Doc Scene</option>
             </select>
 
+            <button id="btnAddPage" class="btn btn-primary" type="button">➕ Add Page</button>
+            <span id="pageCount" class="page-count" aria-live="polite">0 pages</span>
+
             <label class="btn btn-primary file-input-label">
                 📂 Open Image
                 <input type="file" id="fileInput" accept="image/*" style="display: none;">
+            </label>
+
+            <label class="btn btn-sm phone-camera-label">
+                📱 Open phone camera
+                <input type="file" id="phoneCameraInput" accept="image/*" capture="environment" style="display: none;">
             </label>
 
             <button id="btnSaveImg" class="btn btn-success" disabled>💾 Save Image</button>
@@ -40,6 +48,11 @@
 
     <!-- Toolbar -->
     <section class="toolbar">
+        <div class="tool-group">
+            <button id="btnCamera" class="btn btn-sm btn-primary" type="button">📷 Camera</button>
+        </div>
+        <div class="divider"></div>
+
         <div class="tool-group">
             <span class="group-title">Warp & Orient:</span>
             <button id="btnAutoDetect" class="btn btn-sm" disabled>🎯 Auto-Detect</button>
@@ -75,6 +88,55 @@
             <button id="btnFingerRemoval" class="btn btn-sm btn-experimental" disabled>👆 Finger Removal</button>
         </div>
     </section>
+
+    <dialog id="cameraPanel" class="camera-panel" aria-labelledby="cameraTitle">
+        <div class="camera-dialog">
+            <div class="camera-header">
+                <h2 id="cameraTitle">Live Camera</h2>
+                <button id="btnCameraClose" class="btn btn-sm" type="button">Close</button>
+            </div>
+            <p id="cameraStatus" class="camera-status" role="status" aria-live="polite">
+                Allow camera access to capture a document.
+            </p>
+            <div class="camera-preview">
+                <video id="cameraVideo" autoplay playsinline muted></video>
+                <img id="cameraSnapshot" alt="Captured document preview" hidden>
+            </div>
+            <div class="camera-actions">
+                <button id="btnSwitchCamera" class="btn btn-sm" type="button" hidden>Switch camera</button>
+                <button id="btnCapture" class="btn btn-primary" type="button" disabled>Capture</button>
+                <button id="btnRetake" class="btn btn-sm" type="button" disabled>Retake</button>
+                <button id="btnUsePhoto" class="btn btn-success" type="button" disabled>Use Photo</button>
+            </div>
+        </div>
+    </dialog>
+
+    <dialog id="addPagePanel" class="add-page-panel" aria-labelledby="addPageTitle">
+        <div class="add-page-dialog">
+            <div class="add-page-header">
+                <h2 id="addPageTitle">Add page</h2>
+                <button id="btnAddPageClose" class="btn btn-sm" type="button">Close</button>
+            </div>
+            <p>Choose a source for the new page.</p>
+            <div class="add-page-source-actions">
+                <button id="btnAddPageCamera" class="btn btn-primary" type="button">📷 Live camera</button>
+                <button id="btnAddPagePhoneCamera" class="btn phone-camera-label" type="button">📱 Phone camera</button>
+                <button id="btnAddPageFile" class="btn" type="button">📂 Choose image file</button>
+                <input type="file" id="addPageFileInput" accept="image/*" hidden>
+                <input type="file" id="addPagePhoneInput" accept="image/*" capture="environment" hidden>
+            </div>
+            <div class="add-page-sample-actions">
+                <select id="addPageSampleSelect" class="btn-select" aria-label="Sample to add">
+                    <option value="" selected>Select a sample...</option>
+                    <option value="sample_receipt.jpg">Receipt (Tilted)</option>
+                    <option value="sample_contract.png">Legal Contract</option>
+                    <option value="sample_shadow.jpg">Cast Shadow</option>
+                    <option value="sample_multi_doc.jpg">Multi-Doc Scene</option>
+                </select>
+                <button id="btnAddPageSample" class="btn btn-success" type="button" disabled>Add sample</button>
+            </div>
+        </div>
+    </dialog>
 
     <!-- Main Workspace Split View -->
     <main class="workspace" id="workspace">
