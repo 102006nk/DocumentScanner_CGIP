@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Document Scanner - Chrome Web Studio</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Top Header -->
+    <header class="app-header">
+        <div class="header-left">
+            <span class="app-icon">📄</span>
+            <div>
+                <h1>Document Scanner</h1>
+                <p class="subtitle">CGIP Web Studio (Java 25 • OpenCV • OpenGL Shader FBO • PDFBox)</p>
+            </div>
+        </div>
+
+        <div class="header-actions">
+            <!-- Sample Selector -->
+            <label for="sampleSelect" class="sample-label">Sample:</label>
+            <select id="sampleSelect" class="btn-select">
+                <option value="" disabled selected>Select a sample...</option>
+                <option value="sample_receipt.jpg">Receipt (Tilted)</option>
+                <option value="sample_contract.png">Legal Contract</option>
+                <option value="sample_shadow.jpg">Cast Shadow</option>
+                <option value="sample_multi_doc.jpg">Multi-Doc Scene</option>
+            </select>
+
+            <label class="btn btn-primary file-input-label">
+                📂 Open Image
+                <input type="file" id="fileInput" accept="image/*" style="display: none;">
+            </label>
+
+            <button id="btnSaveImg" class="btn btn-success" disabled>💾 Save Image</button>
+            <button id="btnExportPdf" class="btn btn-accent" disabled>📑 Export PDF</button>
+        </div>
+    </header>
+
+    <!-- Toolbar -->
+    <section class="toolbar">
+        <div class="tool-group">
+            <span class="group-title">Warp & Orient:</span>
+            <button id="btnAutoDetect" class="btn btn-sm" disabled>🎯 Auto-Detect</button>
+            <button id="btnRescan" class="btn btn-sm btn-highlight" disabled>🔄 Re-Scan</button>
+            <button id="btnRotateLeft" class="btn btn-sm" disabled>⟲ 90°</button>
+            <button id="btnRotateRight" class="btn btn-sm" disabled>⟳ 90°</button>
+            <button id="btnFit" class="btn btn-sm">⛶ Fit View</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="tool-group filters-group">
+            <span class="group-title">Filters:</span>
+            <label class="radio-label"><input type="radio" name="filterMode" value="ORIGINAL" checked> Original</label>
+            <label class="radio-label"><input type="radio" name="filterMode" value="GRAYSCALE"> Grayscale</label>
+            <label class="radio-label"><input type="radio" name="filterMode" value="BLACK_WHITE"> Black & White</label>
+            <label class="radio-label"><input type="radio" name="filterMode" value="MAGIC_COLOR"> ✨ Magic Color</label>
+            <label class="radio-label"><input type="radio" name="filterMode" value="SHADOW_REMOVAL"> Shadow Removal</label>
+            <label class="radio-label"><input type="radio" name="filterMode" value="NOISE_REMOVAL"> Stain Removal</label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="tool-group sliders-group">
+            <label>Sharpen: <input type="range" id="sliderSharpen" min="0" max="3" step="0.2" value="0"></label>
+            <label>Denoise: <input type="range" id="sliderDenoise" min="0" max="10" step="1" value="0"></label>
+        </div>
+
+        <div class="divider"></div>
+
+        <div class="tool-group experimental-group">
+            <button id="btnCurvedDewarp" class="btn btn-sm btn-experimental" disabled>🌊 Curved Dewarp</button>
+            <button id="btnFingerRemoval" class="btn btn-sm btn-experimental" disabled>👆 Finger Removal</button>
+        </div>
+    </section>
+
+    <!-- Main Workspace Split View -->
+    <main class="workspace" id="workspace">
+        <!-- Left Pane: Original Image + Draggable Corners Canvas -->
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-title">1. Original Image <small>(Drag 4 glowing corner handles to adjust)</small></span>
+                <span id="origMeta" class="panel-meta">No Image</span>
+            </div>
+            <div class="canvas-container" id="origContainer">
+                <canvas id="origCanvas"></canvas>
+                <div class="drop-hint" id="dropHint">
+                    <span>📄 Drag & Drop image here<br>or click <b>Open Image</b></span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right Pane: Scanned & Filtered Output Image -->
+        <div class="panel">
+            <div class="panel-header">
+                <span class="panel-title">2. Scanned & Enhanced Output <small>(GPU GLSL rectified)</small></span>
+                <span id="scannedMeta" class="panel-meta">No Scan</span>
+            </div>
+            <div class="scanned-container" id="scannedContainer">
+                <img id="scannedImg" alt="Scanned Document">
+                <div class="scanned-placeholder" id="scannedPlaceholder">
+                    <span>Output will appear here</span>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- Status Bar -->
+    <footer class="status-bar">
+        <div class="status-left">
+            <div class="spinner" id="statusSpinner"></div>
+            <span id="statusText">Ready. Drag & drop an image or select a sample.</span>
+        </div>
+        <div class="status-right">
+            <span id="timingText" class="timing-badge"></span>
+            <span id="hardwareBadge" class="hardware-badge">Detecting Hardware...</span>
+        </div>
+    </footer>
+
+    <script src="app.js"></script>
+</body>
+</html>
