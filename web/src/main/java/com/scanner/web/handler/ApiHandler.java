@@ -6,10 +6,16 @@ import com.scanner.backend.model.ScanResult;
 import com.scanner.backend.service.ScannerService;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.opencv.core.Point;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -73,6 +79,8 @@ public class ApiHandler implements HttpHandler {
                 handleAdjust(exchange);
             } else if ("/api/export/pdf".equals(path) && "GET".equalsIgnoreCase(exchange.getRequestMethod())) {
                 handleExportPdf(exchange);
+            } else if ("/api/export/multi-page-pdf".equals(path) && "POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+                handleExportMultiPagePdf(exchange);
             } else if ("/api/curved-dewarp".equals(path) && "POST".equalsIgnoreCase(exchange.getRequestMethod())) {
                 handleCurvedDewarp(exchange);
             } else if ("/api/finger-removal".equals(path) && "POST".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -249,6 +257,75 @@ public class ApiHandler implements HttpHandler {
         }
     }
 
+    private void handleExportMultiPagePdf(HttpExchange exchange) throws IOException {
+        String body = readBody(exchange);
+        String pageSizeName = extractString(body, "pageSize");
+        if (!"A4".equals(pageSizeName) && !"LETTER".equals(pageSizeName) && !"FIT".equals(pageSizeName)) {
+            sendJson(exchange, 400, "{\"error\":\"Choose A4, Letter, or Fit to image for PDF export.\"}");
+            return;
+        }
+
+        List<String> encodedImages = extractStringArray(body, "images");
+        if (encodedImages.isEmpty()) {
+            sendJson(exchange, 400, "{\"error\":\"At least one page image is required.\"}");
+            return;
+        }
+
+        List<BufferedImage> images = new ArrayList<>();
+        for (int index = 0; index < encodedImages.size(); index++) {
+            byte[] imageBytes;
+            try {
+                imageBytes = Base64.getDecoder().decode(encodedImages.get(index));
+            } catch (IllegalArgumentException error) {
+                sendJson(exchange, 400, "{\"error\":\"Page " + (index + 1) + " contains invalid image data.\"}");
+                return;
+            }
+            BufferedImage image = ImageIO.read(new ByteArrayInputStream(imageBytes));
+            if (image == null) {
+                sendJson(exchange, 400, "{\"error\":\"Page " + (index + 1) + " is not a supported image.\"}");
+                return;
+            }
+            images.add(image);
+        }
+
+        byte[] pdfBytes = createMultiPagePdf(images, pageSizeName);
+
+        exchange.getResponseHeaders().set("Content-Type", "application/pdf");
+        exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"scanned_document.pdf\"");
+        exchange.sendResponseHeaders(200, pdfBytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(pdfBytes);
+        }
+    }
+
+    static byte[] createMultiPagePdf(List<BufferedImage> images, String pageSizeName) throws IOException {
+        try (PDDocument document = new PDDocument(); ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            for (BufferedImage image : images) {
+                PDRectangle pageBounds = "A4".equals(pageSizeName)
+                        ? PDRectangle.A4
+                        : "LETTER".equals(pageSizeName)
+                                ? PDRectangle.LETTER
+                                : new PDRectangle(image.getWidth(), image.getHeight());
+                PDPage page = new PDPage(pageBounds);
+                document.addPage(page);
+
+                float scale = Math.min(pageBounds.getWidth() / image.getWidth(),
+                        pageBounds.getHeight() / image.getHeight());
+                float imageWidth = image.getWidth() * scale;
+                float imageHeight = image.getHeight() * scale;
+                float x = (pageBounds.getWidth() - imageWidth) / 2;
+                float y = (pageBounds.getHeight() - imageHeight) / 2;
+
+                try (PDPageContentStream content = new PDPageContentStream(document, page)) {
+                    content.drawImage(LosslessFactory.createFromImage(document, image),
+                            x, y, imageWidth, imageHeight);
+                }
+            }
+            document.save(output);
+            return output.toByteArray();
+        }
+    }
+
     private void sendScanResult(HttpExchange exchange, ScanResult result) throws IOException {
         String origBase64 = toBase64(result.getOriginalImage(), "jpg");
         String procBase64 = toBase64(result.getProcessedImage(), "png");
@@ -324,6 +401,18 @@ public class ApiHandler implements HttpHandler {
     private static String extractString(String json, String key) {
         Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
         return m.find() ? m.group(1) : null;
+    }
+
+    private static List<String> extractStringArray(String json, String key) {
+        Matcher array = Pattern.compile("\"" + key + "\"\\s*:\\s*\\[([^\\]]*)\\]").matcher(json);
+        if (!array.find()) return List.of();
+
+        List<String> values = new ArrayList<>();
+        Matcher strings = Pattern.compile("\"([A-Za-z0-9+/=]+)\"").matcher(array.group(1));
+        while (strings.find()) {
+            values.add(strings.group(1));
+        }
+        return values;
     }
 
     private static int extractInt(String json, String key, int def) {

@@ -321,6 +321,43 @@ body {
     flex: 1;
 }
 
+.export-panel {
+    z-index: 18;
+}
+
+.export-dialog {
+    width: min(600px, 100%);
+}
+
+.export-pdf-controls {
+    display: grid;
+    grid-template-columns: auto minmax(100px, 1fr) auto;
+    align-items: center;
+    gap: 8px;
+    color: #c6c9d8;
+    font-size: 12px;
+}
+
+.export-format-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.export-format-group {
+    display: grid;
+    gap: 8px;
+    padding: 10px;
+    border: 1px solid #38384c;
+    border-radius: 6px;
+    background: #16161e;
+}
+
+.export-format-group h3 {
+    color: #ffffff;
+    font-size: 13px;
+}
+
 /* Toolbar */
 .toolbar {
     background-color: #1f1f2a;
@@ -464,6 +501,90 @@ body {
     pointer-events: none;
 }
 
+/* Multi-page document strip */
+.page-strip {
+    flex: 0 0 92px;
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    padding: 7px 10px;
+    overflow-x: auto;
+    background-color: #121216;
+    border-top: 1px solid #282834;
+}
+
+.page-strip[hidden] {
+    display: none;
+}
+
+.page-card {
+    position: relative;
+    flex: 0 0 82px;
+    min-width: 0;
+}
+
+.page-card.drop-target {
+    outline: 2px solid #38bdf8;
+    outline-offset: -2px;
+}
+
+.page-select {
+    width: 100%;
+    height: 100%;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+    border: 1px solid #38384c;
+    border-radius: 5px;
+    background: #1c1c26;
+    color: #c7c9d4;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.page-select:hover:not(:disabled) {
+    border-color: #6b7280;
+}
+
+.page-select.active {
+    border-color: #38bdf8;
+    box-shadow: inset 0 0 0 1px #38bdf8;
+}
+
+.page-select:disabled {
+    cursor: wait;
+    opacity: 0.65;
+}
+
+.page-thumbnail {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    object-fit: contain;
+    background: #101016;
+}
+
+.page-number {
+    font-size: 10px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+.page-delete {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 19px;
+    height: 19px;
+    padding: 0;
+    justify-content: center;
+    border: 1px solid #3f3f50;
+    background: #17171eee;
+    color: #fca5a5;
+}
+
 /* OCR Panel */
 .ocr-panel {
     flex: 0 0 190px;
@@ -593,5 +714,15 @@ body {
 @media (max-height: 650px) {
     .ocr-panel {
         flex-basis: 155px;
+    }
+}
+
+@media (max-width: 560px) {
+    .export-pdf-controls {
+        grid-template-columns: 1fr;
+    }
+
+    .export-format-grid {
+        grid-template-columns: 1fr;
     }
 }

@@ -138,6 +138,37 @@
         </div>
     </dialog>
 
+    <dialog id="exportPanel" class="add-page-panel export-panel" aria-labelledby="exportTitle">
+        <div class="add-page-dialog export-dialog">
+            <div class="add-page-header">
+                <h2 id="exportTitle">Export document</h2>
+                <button id="btnExportClose" class="btn btn-sm" type="button">Close</button>
+            </div>
+            <p>PDF exports include every page in document order. Choose a page size, or download individual page images.</p>
+            <div class="export-pdf-controls">
+                <label for="pdfPageSize">PDF page size</label>
+                <select id="pdfPageSize" class="btn-select">
+                    <option value="A4">A4</option>
+                    <option value="LETTER">Letter</option>
+                    <option value="FIT">Fit to image</option>
+                </select>
+                <button id="btnExportAllPdf" class="btn btn-accent" type="button">Export all pages PDF</button>
+            </div>
+            <div class="export-format-grid">
+                <div class="export-format-group">
+                    <h3>JPG</h3>
+                    <button id="btnExportCurrentJpg" class="btn" type="button">Current page</button>
+                    <button id="btnExportJpgZip" class="btn" type="button">All pages ZIP</button>
+                </div>
+                <div class="export-format-group">
+                    <h3>PNG</h3>
+                    <button id="btnExportCurrentPng" class="btn" type="button">Current page</button>
+                    <button id="btnExportPngZip" class="btn" type="button">All pages ZIP</button>
+                </div>
+            </div>
+        </div>
+    </dialog>
+
     <!-- Main Workspace Split View -->
     <main class="workspace" id="workspace">
         <!-- Left Pane: Original Image + Draggable Corners Canvas -->
@@ -168,6 +199,8 @@
             </div>
         </div>
     </main>
+
+    <section id="pageStrip" class="page-strip" aria-label="Document pages" role="list" hidden></section>
 
     <section class="ocr-panel" aria-labelledby="ocrTitle">
         <div class="ocr-header">

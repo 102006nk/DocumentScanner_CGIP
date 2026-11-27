@@ -6,6 +6,8 @@ const state = {
     pages: [],
     currentPageId: null,
     nextPageId: 1,
+    isSwitchingPage: false,
+    scanResponseId: 0,
     originalImg: null,
     scannedImgSrc: null,
     corners: null, // { tl, tr, br, bl }
@@ -28,6 +30,14 @@ const state = {
 };
 
 const HANDLE_RADIUS = 12;
+const ZIP_CRC_TABLE = new Uint32Array(256);
+for (let tableIndex = 0; tableIndex < ZIP_CRC_TABLE.length; tableIndex++) {
+    let value = tableIndex;
+    for (let bit = 0; bit < 8; bit++) {
+        value = (value & 1) ? (0xedb88320 ^ (value >>> 1)) : (value >>> 1);
+    }
+    ZIP_CRC_TABLE[tableIndex] = value >>> 0;
+}
 
 // Elements
 const origCanvas = document.getElementById('origCanvas');
@@ -46,6 +56,7 @@ const scannedMeta = document.getElementById('scannedMeta');
 const sampleSelect = document.getElementById('sampleSelect');
 const btnAddPage = document.getElementById('btnAddPage');
 const pageCount = document.getElementById('pageCount');
+const pageStrip = document.getElementById('pageStrip');
 const addPagePanel = document.getElementById('addPagePanel');
 const btnAddPageClose = document.getElementById('btnAddPageClose');
 const btnAddPageCamera = document.getElementById('btnAddPageCamera');
@@ -81,6 +92,14 @@ const btnRotateLeft = document.getElementById('btnRotateLeft');
 const btnRotateRight = document.getElementById('btnRotateRight');
 const btnSaveImg = document.getElementById('btnSaveImg');
 const btnExportPdf = document.getElementById('btnExportPdf');
+const exportPanel = document.getElementById('exportPanel');
+const btnExportClose = document.getElementById('btnExportClose');
+const pdfPageSize = document.getElementById('pdfPageSize');
+const btnExportAllPdf = document.getElementById('btnExportAllPdf');
+const btnExportCurrentJpg = document.getElementById('btnExportCurrentJpg');
+const btnExportJpgZip = document.getElementById('btnExportJpgZip');
+const btnExportCurrentPng = document.getElementById('btnExportCurrentPng');
+const btnExportPngZip = document.getElementById('btnExportPngZip');
 const btnFit = document.getElementById('btnFit');
 const btnCurvedDewarp = document.getElementById('btnCurvedDewarp');
 const btnFingerRemoval = document.getElementById('btnFingerRemoval');
@@ -97,6 +116,10 @@ const ocrProgressText = document.getElementById('ocrProgressText');
 let ocrBusy = false;
 let ocrWorker = null;
 let ocrWorkerPromise = null;
+let cancelPendingAdjust = null;
+let flushPendingAdjust = null;
+let pendingAdjustPromise = Promise.resolve();
+let exportInProgress = false;
 
 // Initialize
 window.addEventListener('DOMContentLoaded', () => {
@@ -139,6 +162,54 @@ function setBusy(busy, msg) {
 
 // === Event Listeners ===
 function initEvents() {
+    pageStrip.addEventListener('click', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const card = target && target.closest('.page-card');
+        if (!card || state.isSwitchingPage) return;
+        const pageId = Number(card.dataset.pageId);
+        if (target.closest('.page-delete')) {
+            deletePage(pageId);
+        } else {
+            selectPage(pageId);
+        }
+    });
+    pageStrip.addEventListener('dragstart', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const card = target && target.closest('.page-card');
+        if (!card || state.isSwitchingPage) {
+            event.preventDefault();
+            return;
+        }
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', card.dataset.pageId);
+    });
+    pageStrip.addEventListener('dragover', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const card = target && target.closest('.page-card');
+        if (!card || state.isSwitchingPage) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        card.classList.add('drop-target');
+    });
+    pageStrip.addEventListener('dragleave', (event) => {
+        const target = event.target instanceof Element ? event.target : null;
+        const card = target && target.closest('.page-card');
+        if (card && !card.contains(event.relatedTarget)) card.classList.remove('drop-target');
+    });
+    pageStrip.addEventListener('drop', (event) => {
+        event.preventDefault();
+        const target = event.target instanceof Element ? event.target : null;
+        const card = target && target.closest('.page-card');
+        pageStrip.querySelectorAll('.drop-target').forEach(item => item.classList.remove('drop-target'));
+        if (!card || state.isSwitchingPage) return;
+        const fromId = Number(event.dataTransfer.getData('text/plain'));
+        const toId = Number(card.dataset.pageId);
+        reorderPages(fromId, toId);
+    });
+    pageStrip.addEventListener('dragend', () => {
+        pageStrip.querySelectorAll('.drop-target').forEach(item => item.classList.remove('drop-target'));
+    });
+
     btnAddPage.addEventListener('click', () => addPagePanel.showModal());
     btnAddPageClose.addEventListener('click', () => addPagePanel.close());
     addPagePanel.addEventListener('click', (event) => {
@@ -157,7 +228,7 @@ function initEvents() {
         const file = event.target.files[0];
         if (file) {
             addPagePanel.close();
-            uploadFile(file, { addPage: true, label: file.name });
+            uploadFile(file, { addPage: true, newSource: true, label: file.name });
         }
         addPageFileInput.value = '';
     });
@@ -165,7 +236,7 @@ function initEvents() {
         const file = event.target.files[0];
         if (file) {
             addPagePanel.close();
-            uploadFile(file, { addPage: true, label: file.name });
+            uploadFile(file, { addPage: true, newSource: true, label: file.name });
         }
         addPagePhoneInput.value = '';
     });
@@ -176,7 +247,7 @@ function initEvents() {
         const sampleName = addPageSampleSelect.value;
         if (!sampleName) return;
         addPagePanel.close();
-        loadSample(sampleName, { addPage: true, label: sampleName });
+        loadSample(sampleName, { addPage: true, newSource: true, label: sampleName });
         addPageSampleSelect.value = '';
         btnAddPageSample.disabled = true;
     });
@@ -185,18 +256,19 @@ function initEvents() {
     sampleSelect.addEventListener('change', async () => {
         const sampleName = sampleSelect.value;
         if (!sampleName) return;
-        loadSample(sampleName, { label: sampleName });
+        loadSample(sampleName, { label: sampleName, newSource: true });
     });
 
     // File input
     fileInput.addEventListener('change', async (e) => {
         const file = e.target.files[0];
-        if (file) uploadFile(file);
+        if (file) uploadFile(file, { newSource: true });
+        fileInput.value = '';
     });
 
     phoneCameraInput.addEventListener('change', (e) => {
         const file = e.target.files[0];
-        if (file) uploadFile(file);
+        if (file) uploadFile(file, { newSource: true });
         phoneCameraInput.value = '';
     });
 
@@ -226,7 +298,7 @@ function initEvents() {
     window.addEventListener('drop', (e) => {
         e.preventDefault();
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-            uploadFile(e.dataTransfer.files[0]);
+            uploadFile(e.dataTransfer.files[0], { newSource: true });
         }
     });
 
@@ -271,6 +343,7 @@ function initEvents() {
     document.querySelectorAll('input[name="filterMode"]').forEach(radio => {
         radio.addEventListener('change', async () => {
             const mode = radio.value;
+            if (state.isSwitchingPage) return;
             setBusy(true, `Applying ${mode} filter...`);
             try {
                 const res = await fetch('/api/filter', {
@@ -290,26 +363,40 @@ function initEvents() {
 
     // Sharpen / Denoise
     const onAdjust = debounce(async () => {
+        if (state.isSwitchingPage) return;
         const sharpen = parseFloat(sliderSharpen.value);
         const denoise = parseInt(sliderDenoise.value);
-        setBusy(true, 'Adjusting sharpen / denoise...');
-        try {
-            const res = await fetch('/api/adjust', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ sharpen, denoise })
-            });
-            const data = await res.json();
-            handleScanResponse(data);
-        } catch (e) {
-            alert('Adjustment error: ' + e);
-        } finally {
-            setBusy(false);
-        }
+        pendingAdjustPromise = (async () => {
+            setBusy(true, 'Adjusting sharpen / denoise...');
+            try {
+                const res = await fetch('/api/adjust', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sharpen, denoise })
+                });
+                const data = await res.json();
+                handleScanResponse(data);
+            } catch (e) {
+                alert('Adjustment error: ' + e);
+            } finally {
+                setBusy(false);
+            }
+        })();
+        await pendingAdjustPromise;
     }, 250);
 
-    sliderSharpen.addEventListener('input', onAdjust);
-    sliderDenoise.addEventListener('input', onAdjust);
+    cancelPendingAdjust = onAdjust.cancel;
+    flushPendingAdjust = onAdjust.flush;
+    sliderSharpen.addEventListener('input', () => {
+        const page = getCurrentPage();
+        if (page) page.sharpen = parseFloat(sliderSharpen.value);
+        onAdjust();
+    });
+    sliderDenoise.addEventListener('input', () => {
+        const page = getCurrentPage();
+        if (page) page.denoise = parseInt(sliderDenoise.value, 10);
+        onAdjust();
+    });
 
     // Save image
     btnSaveImg.addEventListener('click', () => {
@@ -321,9 +408,16 @@ function initEvents() {
     });
 
     // Export PDF
-    btnExportPdf.addEventListener('click', () => {
-        window.open('/api/export/pdf', '_blank');
+    btnExportPdf.addEventListener('click', () => exportPanel.showModal());
+    btnExportClose.addEventListener('click', () => exportPanel.close());
+    exportPanel.addEventListener('click', (event) => {
+        if (event.target === exportPanel) exportPanel.close();
     });
+    btnExportAllPdf.addEventListener('click', exportAllPagesPdf);
+    btnExportCurrentJpg.addEventListener('click', () => exportCurrentImage('jpeg'));
+    btnExportCurrentPng.addEventListener('click', () => exportCurrentImage('png'));
+    btnExportJpgZip.addEventListener('click', () => exportAllImagesZip('jpeg'));
+    btnExportPngZip.addEventListener('click', () => exportAllImagesZip('png'));
 
     btnOcrExtract.addEventListener('click', extractOcrText);
     btnOcrCopy.addEventListener('click', copyOcrText);
@@ -383,6 +477,8 @@ async function rotate(degrees) {
             body: JSON.stringify({ degrees })
         });
         const data = await res.json();
+        const page = getCurrentPage();
+        if (data.success && page) page.rotation = normalizeRotation(page.rotation + degrees);
         handleScanResponse(data);
     } catch (e) {
         alert('Rotate error: ' + e);
@@ -400,7 +496,7 @@ async function loadSample(sampleName, options = {}) {
             body: JSON.stringify({ sampleName })
         });
         const data = await res.json();
-        handleScanResponse(data, options);
+        handleScanResponse(data, { ...options, newSource: options.newSource !== false });
     } catch (error) {
         alert('Failed to load sample: ' + error);
     } finally {
@@ -420,7 +516,11 @@ function uploadFile(file, options = {}) {
                 body: JSON.stringify({ data: base64, filename: file.name })
             });
             const data = await res.json();
-            handleScanResponse(data, { ...options, label: options.label || file.name });
+            handleScanResponse(data, {
+                ...options,
+                newSource: options.newSource !== false,
+                label: options.label || file.name
+            });
         } catch (err) {
             alert('Upload failed: ' + err);
         } finally {
@@ -534,7 +634,7 @@ function useCameraPhoto() {
     const file = new File([capturedCameraBlob], `camera_capture_${Date.now()}.jpg`, { type: capturedCameraBlob.type || 'image/jpeg' });
     const addPage = cameraAddPage;
     closeCameraPanel();
-    uploadFile(file, { addPage, label: file.name });
+    uploadFile(file, { addPage, newSource: true, label: file.name });
 }
 
 function resetCameraCapture() {
@@ -709,6 +809,235 @@ function downloadOcrText() {
     setOcrMessage('Text file downloaded.', '');
 }
 
+async function waitForPendingAdjustments() {
+    if (flushPendingAdjust) await flushPendingAdjust();
+    await pendingAdjustPromise;
+    captureActivePageSettings();
+}
+
+async function exportAllPagesPdf() {
+    if (!state.pages.length || exportInProgress) return;
+    exportInProgress = true;
+    setBusy(true, 'Preparing all pages for PDF export...');
+    try {
+        await waitForPendingAdjustments();
+        const images = state.pages.map(page => getPageImageBase64(page));
+        const response = await fetch('/api/export/multi-page-pdf', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pageSize: pdfPageSize.value, images })
+        });
+        if (!response.ok) {
+            const responseText = await response.text();
+            let message = responseText || `Request failed (${response.status})`;
+            try {
+                const errorData = JSON.parse(responseText);
+                message = errorData.error || message;
+            } catch (parseError) {
+                if (!responseText) message = `Request failed (${response.status})`;
+            }
+            throw new Error(message);
+        }
+
+        const blob = await response.blob();
+        if (blob.type !== 'application/pdf') throw new Error('The server did not return a PDF document.');
+        downloadBlob(blob, 'scanned_document.pdf');
+        exportPanel.close();
+        statusText.textContent = `Exported ${state.pages.length} pages to PDF.`;
+    } catch (error) {
+        statusText.textContent = `PDF export failed: ${error.message}`;
+        alert(`PDF export failed: ${error.message}`);
+    } finally {
+        exportInProgress = false;
+        setBusy(false);
+    }
+}
+
+async function exportCurrentImage(format) {
+    const page = getCurrentPage();
+    if (!page || exportInProgress) return;
+    exportInProgress = true;
+    setBusy(true, `Preparing current page as ${format.toUpperCase()}...`);
+    try {
+        await waitForPendingAdjustments();
+        const blob = await createPageImageBlob(page, format);
+        const extension = format === 'jpeg' ? 'jpg' : 'png';
+        downloadBlob(blob, pageExportFilename(page, state.pages.indexOf(page), extension));
+        exportPanel.close();
+        statusText.textContent = `Exported current page as ${extension.toUpperCase()}.`;
+    } catch (error) {
+        statusText.textContent = `Image export failed: ${error.message}`;
+        alert(`Image export failed: ${error.message}`);
+    } finally {
+        exportInProgress = false;
+        setBusy(false);
+    }
+}
+
+async function exportAllImagesZip(format) {
+    if (!state.pages.length || exportInProgress) return;
+    exportInProgress = true;
+    const pages = state.pages.slice();
+    const extension = format === 'jpeg' ? 'jpg' : 'png';
+    setBusy(true, `Preparing ${pages.length} pages as ${extension.toUpperCase()}...`);
+    try {
+        await waitForPendingAdjustments();
+        const files = [];
+        for (let index = 0; index < pages.length; index++) {
+            setBusy(true, `Preparing page ${index + 1} of ${pages.length}...`);
+            const blob = await createPageImageBlob(pages[index], format);
+            files.push({
+                name: pageExportFilename(pages[index], index, extension),
+                bytes: new Uint8Array(await blob.arrayBuffer())
+            });
+        }
+        const zip = createStoredZip(files);
+        downloadBlob(zip, `scanned_pages_${extension}.zip`);
+        exportPanel.close();
+        statusText.textContent = `Exported ${pages.length} ${extension.toUpperCase()} pages as ZIP.`;
+    } catch (error) {
+        statusText.textContent = `ZIP export failed: ${error.message}`;
+        alert(`ZIP export failed: ${error.message}`);
+    } finally {
+        exportInProgress = false;
+        setBusy(false);
+    }
+}
+
+function getPageImageBase64(page) {
+    const image = page && page.result && page.result.scannedImage;
+    const separator = image ? image.indexOf(',') : -1;
+    if (separator < 0) throw new Error(`Page ${state.pages.indexOf(page) + 1} has no scanned image to export.`);
+    return image.slice(separator + 1);
+}
+
+async function createPageImageBlob(page, format) {
+    const image = new Image();
+    const source = page && page.result && page.result.scannedImage;
+    if (!source) throw new Error('The page has no scanned image to export.');
+    image.src = source;
+    await image.decode();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not prepare the image for export.');
+    context.drawImage(image, 0, 0);
+
+    const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+    const quality = format === 'jpeg' ? 0.92 : undefined;
+    return new Promise((resolve, reject) => {
+        canvas.toBlob(blob => {
+            if (blob) resolve(blob);
+            else reject(new Error(`Could not encode the page as ${format.toUpperCase()}.`));
+        }, mimeType, quality);
+    });
+}
+
+function pageExportFilename(page, index, extension) {
+    const label = (page.label || 'page')
+        .replace(/\.[^.]+$/, '')
+        .replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+        .trim() || 'page';
+    return `page_${String(index + 1).padStart(2, '0')}_${label}.${extension}`;
+}
+
+function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function createStoredZip(files) {
+    if (files.length > 0xffff) throw new Error('Too many pages to package in one ZIP.');
+
+    const encoder = new TextEncoder();
+    const localParts = [];
+    const centralParts = [];
+    let localOffset = 0;
+    let centralSize = 0;
+
+    files.forEach(file => {
+        const name = encoder.encode(file.name);
+        const bytes = file.bytes;
+        if (bytes.length > 0xffffffff || localOffset > 0xffffffff) {
+            throw new Error('The ZIP export exceeds the supported file size.');
+        }
+        const crc = zipCrc32(bytes);
+
+        const localHeader = new Uint8Array(30 + name.length);
+        const localView = new DataView(localHeader.buffer);
+        localView.setUint32(0, 0x04034b50, true);
+        localView.setUint16(4, 20, true);
+        localView.setUint16(6, 0x0800, true);
+        localView.setUint16(8, 0, true);
+        localView.setUint16(10, 0, true);
+        localView.setUint16(12, 0x21, true);
+        localView.setUint32(14, crc, true);
+        localView.setUint32(18, bytes.length, true);
+        localView.setUint32(22, bytes.length, true);
+        localView.setUint16(26, name.length, true);
+        localView.setUint16(28, 0, true);
+        localHeader.set(name, 30);
+        localParts.push(localHeader, bytes);
+
+        const centralHeader = new Uint8Array(46 + name.length);
+        const centralView = new DataView(centralHeader.buffer);
+        centralView.setUint32(0, 0x02014b50, true);
+        centralView.setUint16(4, 20, true);
+        centralView.setUint16(6, 20, true);
+        centralView.setUint16(8, 0x0800, true);
+        centralView.setUint16(10, 0, true);
+        centralView.setUint16(12, 0, true);
+        centralView.setUint16(14, 0x21, true);
+        centralView.setUint32(16, crc, true);
+        centralView.setUint32(20, bytes.length, true);
+        centralView.setUint32(24, bytes.length, true);
+        centralView.setUint16(28, name.length, true);
+        centralView.setUint16(30, 0, true);
+        centralView.setUint16(32, 0, true);
+        centralView.setUint16(34, 0, true);
+        centralView.setUint16(36, 0, true);
+        centralView.setUint32(38, 0, true);
+        centralView.setUint32(42, localOffset, true);
+        centralHeader.set(name, 46);
+        centralParts.push(centralHeader);
+
+        localOffset += localHeader.length + bytes.length;
+        centralSize += centralHeader.length;
+    });
+
+    if (localOffset > 0xffffffff || centralSize > 0xffffffff) {
+        throw new Error('The ZIP export exceeds the supported file size.');
+    }
+    const endRecord = new Uint8Array(22);
+    const endView = new DataView(endRecord.buffer);
+    endView.setUint32(0, 0x06054b50, true);
+    endView.setUint16(4, 0, true);
+    endView.setUint16(6, 0, true);
+    endView.setUint16(8, files.length, true);
+    endView.setUint16(10, files.length, true);
+    endView.setUint32(12, centralSize, true);
+    endView.setUint32(16, localOffset, true);
+    endView.setUint16(20, 0, true);
+
+    return new Blob([...localParts, ...centralParts, endRecord], { type: 'application/zip' });
+}
+
+function zipCrc32(bytes) {
+    let crc = 0xffffffff;
+    for (let index = 0; index < bytes.length; index++) {
+        crc = (crc >>> 8) ^ ZIP_CRC_TABLE[(crc ^ bytes[index]) & 0xff];
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
 function updateOcrOutputButtons() {
     const hasText = ocrText.value.trim().length > 0;
     btnOcrCopy.disabled = !hasText;
@@ -728,6 +1057,7 @@ function handleScanResponse(data, options = {}) {
     }
 
     storePageResult(data, options);
+    const responseId = ++state.scanResponseId;
     statusText.textContent = data.statusMessage || 'Complete';
     timingText.textContent = `${data.processingTimeMs} ms`;
 
@@ -735,6 +1065,7 @@ function handleScanResponse(data, options = {}) {
     if (data.originalImage) {
         const img = new Image();
         img.onload = () => {
+            if (responseId !== state.scanResponseId) return;
             state.originalImg = img;
             state.origWidth = data.originalWidth;
             state.origHeight = data.originalHeight;
@@ -768,32 +1099,269 @@ function handleScanResponse(data, options = {}) {
     }
 }
 
-function storePageResult(data, { addPage = false, label = '' } = {}) {
+function storePageResult(data, { addPage = false, label = '', newSource = false, restoring = false } = {}) {
     let page = state.pages.find(candidate => candidate.id === state.currentPageId);
     if (addPage || !page) {
+        captureActivePageSettings();
         page = {
             id: state.nextPageId++,
             label: label || `Page ${state.pages.length + 1}`,
-            result: data
+            result: data,
+            sourceImage: data.originalImage,
+            corners: cloneCorners(data.corners),
+            rotation: 0,
+            filterMode: 'ORIGINAL',
+            sharpen: 0,
+            denoise: 0
         };
         state.pages.push(page);
         state.currentPageId = page.id;
     } else {
+        if (newSource) captureActivePageSettings();
         page.label = label || page.label;
         page.result = data;
+        if (!newSource) {
+            if (data.corners) page.corners = cloneCorners(data.corners);
+            if (!restoring) {
+                page.filterMode = getSelectedFilterMode();
+                page.sharpen = parseFloat(sliderSharpen.value);
+                page.denoise = parseInt(sliderDenoise.value, 10);
+            }
+        }
     }
-    pageCount.textContent = `${state.pages.length} ${state.pages.length === 1 ? 'page' : 'pages'}`;
+    if (addPage || !page.sourceImage || newSource) resetPageSettings(page, data);
+    renderPageStrip();
 }
 
 function enableControls(enable) {
-    btnAutoDetect.disabled = !enable;
-    btnRescan.disabled = !enable;
-    btnRotateLeft.disabled = !enable;
-    btnRotateRight.disabled = !enable;
-    btnSaveImg.disabled = !enable;
-    btnExportPdf.disabled = !enable;
-    btnCurvedDewarp.disabled = !enable;
-    btnFingerRemoval.disabled = !enable;
+    const available = enable && !state.isSwitchingPage;
+    btnAutoDetect.disabled = !available;
+    btnRescan.disabled = !available;
+    btnRotateLeft.disabled = !available;
+    btnRotateRight.disabled = !available;
+    btnSaveImg.disabled = !available;
+    btnExportPdf.disabled = !available;
+    btnCurvedDewarp.disabled = !available;
+    btnFingerRemoval.disabled = !available;
+    btnCamera.disabled = state.isSwitchingPage;
+    btnAddPage.disabled = state.isSwitchingPage;
+    document.querySelectorAll('input[name="filterMode"]').forEach(radio => {
+        radio.disabled = !available;
+    });
+    sliderSharpen.disabled = !available;
+    sliderDenoise.disabled = !available;
+}
+
+function getCurrentPage() {
+    return state.pages.find(page => page.id === state.currentPageId) || null;
+}
+
+function getSelectedFilterMode() {
+    const selected = document.querySelector('input[name="filterMode"]:checked');
+    return selected ? selected.value : 'ORIGINAL';
+}
+
+function cloneCorners(corners) {
+    if (!corners) return null;
+    return {
+        tl: { x: corners.tl.x, y: corners.tl.y },
+        tr: { x: corners.tr.x, y: corners.tr.y },
+        br: { x: corners.br.x, y: corners.br.y },
+        bl: { x: corners.bl.x, y: corners.bl.y }
+    };
+}
+
+function captureActivePageSettings() {
+    const page = getCurrentPage();
+    if (!page) return;
+    if (state.corners) page.corners = cloneCorners(state.corners);
+    page.filterMode = getSelectedFilterMode();
+    page.sharpen = parseFloat(sliderSharpen.value);
+    page.denoise = parseInt(sliderDenoise.value, 10);
+}
+
+function resetPageSettings(page, data) {
+    page.sourceImage = data.originalImage || page.sourceImage;
+    page.corners = cloneCorners(data.corners);
+    page.rotation = 0;
+    page.filterMode = 'ORIGINAL';
+    page.sharpen = 0;
+    page.denoise = 0;
+    syncPageControls(page);
+}
+
+function syncPageControls(page) {
+    document.querySelectorAll('input[name="filterMode"]').forEach(radio => {
+        radio.checked = radio.value === page.filterMode;
+    });
+    sliderSharpen.value = String(page.sharpen);
+    sliderDenoise.value = String(page.denoise);
+}
+
+function renderPageStrip() {
+    pageStrip.replaceChildren();
+    pageStrip.hidden = state.pages.length === 0;
+    pageCount.textContent = `${state.pages.length} ${state.pages.length === 1 ? 'page' : 'pages'}`;
+
+    state.pages.forEach((page, index) => {
+        const card = document.createElement('div');
+        card.className = 'page-card';
+        card.dataset.pageId = String(page.id);
+        card.setAttribute('role', 'listitem');
+        card.draggable = state.pages.length > 1 && !state.isSwitchingPage;
+        card.title = page.label;
+
+        const select = document.createElement('button');
+        select.type = 'button';
+        select.className = `page-select${page.id === state.currentPageId ? ' active' : ''}`;
+        select.disabled = state.isSwitchingPage;
+        select.setAttribute('aria-label', `Select page ${index + 1}: ${page.label}`);
+        if (page.id === state.currentPageId) select.setAttribute('aria-current', 'page');
+
+        const thumbnail = document.createElement('img');
+        thumbnail.className = 'page-thumbnail';
+        thumbnail.alt = '';
+        thumbnail.src = page.result.scannedImage || page.sourceImage || '';
+        select.appendChild(thumbnail);
+
+        const number = document.createElement('span');
+        number.className = 'page-number';
+        number.textContent = `Page ${index + 1}`;
+        select.appendChild(number);
+
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'btn btn-sm page-delete';
+        remove.disabled = state.isSwitchingPage;
+        remove.setAttribute('aria-label', `Delete page ${index + 1}`);
+        remove.title = `Delete page ${index + 1}`;
+        remove.textContent = '×';
+
+        card.appendChild(select);
+        card.appendChild(remove);
+        pageStrip.appendChild(card);
+    });
+}
+
+async function selectPage(pageId) {
+    const page = state.pages.find(candidate => candidate.id === pageId);
+    if (!page || page.id === state.currentPageId || state.isSwitchingPage) return;
+
+    if (cancelPendingAdjust) cancelPendingAdjust();
+    captureActivePageSettings();
+    const previousPageId = state.currentPageId;
+    state.isSwitchingPage = true;
+    enableControls(false);
+    renderPageStrip();
+    setBusy(true, `Loading page ${state.pages.indexOf(page) + 1}...`);
+
+    let latestData = null;
+    try {
+        await pendingAdjustPromise;
+        if (!page.sourceImage) throw new Error('This page has no saved source image.');
+        latestData = await postJson('/api/upload', { data: page.sourceImage, filename: page.label });
+        if (page.corners) {
+            latestData = await postJson('/api/scan', { corners: page.corners });
+        }
+        if (page.rotation) {
+            latestData = await postJson('/api/rotate', { degrees: page.rotation });
+        }
+        latestData = await postJson('/api/filter', { mode: page.filterMode });
+        latestData = await postJson('/api/adjust', { sharpen: page.sharpen, denoise: page.denoise });
+
+        state.currentPageId = page.id;
+        syncPageControls(page);
+        handleScanResponse(latestData, { restoring: true });
+    } catch (error) {
+        if (latestData) {
+            state.currentPageId = page.id;
+            syncPageControls(page);
+            handleScanResponse(latestData, { restoring: true });
+        } else {
+            state.currentPageId = previousPageId;
+        }
+        statusText.textContent = `Could not restore page: ${error.message}`;
+        alert(`Could not restore "${page.label}": ${error.message}`);
+    } finally {
+        state.isSwitchingPage = false;
+        renderPageStrip();
+        enableControls(!!state.originalImg);
+        setBusy(false);
+    }
+}
+
+async function postJson(url, payload) {
+    const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+    });
+    const data = await response.json();
+    if (!response.ok || data.success === false) {
+        throw new Error(data.error || `Request failed (${response.status})`);
+    }
+    return data;
+}
+
+function reorderPages(fromId, toId) {
+    if (state.isSwitchingPage || fromId === toId) return;
+    const fromIndex = state.pages.findIndex(page => page.id === fromId);
+    const toIndex = state.pages.findIndex(page => page.id === toId);
+    if (fromIndex < 0 || toIndex < 0) return;
+    captureActivePageSettings();
+    const [page] = state.pages.splice(fromIndex, 1);
+    state.pages.splice(toIndex, 0, page);
+    renderPageStrip();
+}
+
+function deletePage(pageId) {
+    if (state.isSwitchingPage) return;
+    const pageIndex = state.pages.findIndex(page => page.id === pageId);
+    if (pageIndex < 0) return;
+    captureActivePageSettings();
+
+    const wasCurrentPage = state.currentPageId === pageId;
+    state.pages.splice(pageIndex, 1);
+    if (!wasCurrentPage) {
+        renderPageStrip();
+        return;
+    }
+
+    state.currentPageId = null;
+    const nextPage = state.pages[Math.min(pageIndex, state.pages.length - 1)];
+    renderPageStrip();
+    clearCurrentPage();
+    if (nextPage) {
+        selectPage(nextPage.id);
+    }
+}
+
+function clearCurrentPage() {
+    state.originalImg = null;
+    state.scannedImgSrc = null;
+    state.corners = null;
+    state.origWidth = 0;
+    state.origHeight = 0;
+    state.scanResponseId++;
+    ctx.clearRect(0, 0, origCanvas.width, origCanvas.height);
+    dropHint.style.display = 'block';
+    origMeta.textContent = 'No Image';
+    scannedImg.removeAttribute('src');
+    scannedImg.style.display = 'none';
+    scannedPlaceholder.style.display = 'block';
+    scannedMeta.textContent = 'No Scan';
+    ocrText.value = '';
+    ocrText.disabled = true;
+    btnOcrExtract.disabled = true;
+    ocrProgress.value = 0;
+    ocrProgressText.textContent = 'Ready';
+    setOcrMessage('Load or scan an image, then extract its text.', '');
+    updateOcrOutputButtons();
+    enableControls(false);
+}
+
+function normalizeRotation(degrees) {
+    return ((degrees % 360) + 360) % 360;
 }
 
 // === Canvas Drawing & Corner Handle Dragging ===
@@ -1014,9 +1582,33 @@ function initScannedInteractions() {
 }
 
 function debounce(func, wait) {
-    let timeout;
-    return function (...args) {
-        clearTimeout(timeout);
-        timeout = setTimeout(() => func.apply(this, args), wait);
+    let timeout = null;
+    let context;
+    let args;
+    const invoke = () => {
+        timeout = null;
+        const invocationContext = context;
+        const invocationArgs = args;
+        context = null;
+        args = null;
+        return func.apply(invocationContext, invocationArgs);
     };
+    const debounced = function (...callArgs) {
+        clearTimeout(timeout);
+        context = this;
+        args = callArgs;
+        timeout = setTimeout(invoke, wait);
+    };
+    debounced.cancel = () => {
+        clearTimeout(timeout);
+        timeout = null;
+        context = null;
+        args = null;
+    };
+    debounced.flush = () => {
+        if (timeout === null) return undefined;
+        clearTimeout(timeout);
+        return invoke();
+    };
+    return debounced;
 }
