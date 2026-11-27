@@ -200,6 +200,7 @@ body {
 /* Workspace Panels */
 .workspace {
     flex: 1;
+    min-height: 0;
     display: flex;
     gap: 8px;
     padding: 8px;
@@ -280,6 +281,79 @@ body {
     pointer-events: none;
 }
 
+/* OCR Panel */
+.ocr-panel {
+    flex: 0 0 190px;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 12px;
+    background-color: #16161e;
+    border-top: 1px solid #282834;
+}
+
+.ocr-header, .ocr-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+}
+
+.ocr-header h2 {
+    color: #ffffff;
+    font-size: 12px;
+}
+
+.ocr-message, .ocr-hint {
+    color: #8b8ea0;
+    font-size: 11px;
+}
+
+.ocr-message.error {
+    color: #fca5a5;
+}
+
+.ocr-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #a2a6b8;
+    font-size: 11px;
+}
+
+.ocr-text {
+    flex: 1;
+    min-height: 70px;
+    width: 100%;
+    resize: vertical;
+    padding: 8px;
+    border: 1px solid #38384c;
+    border-radius: 5px;
+    background-color: #121216;
+    color: #e1e3eb;
+    font: 12px/1.45 Consolas, monospace;
+    user-select: text;
+}
+
+.ocr-text:disabled {
+    opacity: 0.65;
+}
+
+.ocr-progress-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: #a2a6b8;
+    font-size: 11px;
+}
+
+.ocr-progress {
+    flex: 1;
+    height: 8px;
+    accent-color: #38bdf8;
+}
+
 /* Status Bar */
 .status-bar {
     background-color: #16161e;
@@ -331,4 +405,10 @@ body {
 
 @keyframes spin {
     to { transform: rotate(360deg); }
+}
+
+@media (max-height: 650px) {
+    .ocr-panel {
+        flex-basis: 155px;
+    }
 }

@@ -48,6 +48,7 @@ public class StaticFileHandler implements HttpHandler {
         if (path.endsWith(".html")) return "text/html; charset=UTF-8";
         if (path.endsWith(".css")) return "text/css; charset=UTF-8";
         if (path.endsWith(".js")) return "application/javascript; charset=UTF-8";
+        if (path.endsWith(".wasm")) return "application/wasm";
         if (path.endsWith(".png")) return "image/png";
         if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
         if (path.endsWith(".svg")) return "image/svg+xml";

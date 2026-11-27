@@ -107,6 +107,36 @@
         </div>
     </main>
 
+    <section class="ocr-panel" aria-labelledby="ocrTitle">
+        <div class="ocr-header">
+            <div>
+                <h2 id="ocrTitle">3. OCR Text</h2>
+                <p id="ocrMessage" class="ocr-message" role="status" aria-live="polite">
+                    Load or scan an image, then extract its text.
+                </p>
+            </div>
+            <div class="ocr-actions">
+                <label for="ocrLanguage">Language:</label>
+                <select id="ocrLanguage" class="btn-select">
+                    <option value="eng">English (eng)</option>
+                </select>
+                <button id="btnOcrExtract" class="btn btn-primary" disabled>Extract Text</button>
+            </div>
+        </div>
+        <div class="ocr-progress-row">
+            <progress id="ocrProgress" class="ocr-progress" max="1" value="0" aria-label="OCR progress"></progress>
+            <span id="ocrProgressText">Ready</span>
+        </div>
+        <textarea id="ocrText" class="ocr-text" aria-label="Extracted text" placeholder="Extracted text will appear here..." disabled></textarea>
+        <div class="ocr-footer">
+            <span class="ocr-hint">Text is editable. OCR runs locally in your browser with Tesseract.js.</span>
+            <div class="ocr-actions">
+                <button id="btnOcrCopy" class="btn btn-sm" disabled>Copy</button>
+                <button id="btnOcrDownload" class="btn btn-sm" disabled>Download .txt</button>
+            </div>
+        </div>
+    </section>
+
     <!-- Status Bar -->
     <footer class="status-bar">
         <div class="status-left">
@@ -119,6 +149,7 @@
         </div>
     </footer>
 
+    <script src="/vendor/tesseract/tesseract.min.js"></script>
     <script src="app.js"></script>
 </body>
 </html>

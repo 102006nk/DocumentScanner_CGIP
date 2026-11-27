@@ -1,0 +1,13 @@
+Offline OCR assets
+==================
+
+tesseract.js 6.0.1 and tesseract.js-core 6.0.0 are distributed under the
+Apache License 2.0. Their original notices are retained in the adjacent
+*.LICENSE.txt files, LICENSE-APACHE-2.0.txt, and core/LICENSE.
+
+The English OCR model (eng.traineddata) is from the tessdata_best project:
+https://github.com/tesseract-ocr/tessdata_best
+It is distributed under the Apache License 2.0.
+The model repository's license text is included as lang/LICENSE.
+
+The application's existing license notices are unchanged.

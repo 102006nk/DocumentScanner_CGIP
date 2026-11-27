@@ -54,6 +54,17 @@ const btnCurvedDewarp = document.getElementById('btnCurvedDewarp');
 const btnFingerRemoval = document.getElementById('btnFingerRemoval');
 const sliderSharpen = document.getElementById('sliderSharpen');
 const sliderDenoise = document.getElementById('sliderDenoise');
+const btnOcrExtract = document.getElementById('btnOcrExtract');
+const btnOcrCopy = document.getElementById('btnOcrCopy');
+const btnOcrDownload = document.getElementById('btnOcrDownload');
+const ocrText = document.getElementById('ocrText');
+const ocrMessage = document.getElementById('ocrMessage');
+const ocrLanguage = document.getElementById('ocrLanguage');
+const ocrProgress = document.getElementById('ocrProgress');
+const ocrProgressText = document.getElementById('ocrProgressText');
+let ocrBusy = false;
+let ocrWorker = null;
+let ocrWorkerPromise = null;
 
 // Initialize
 window.addEventListener('DOMContentLoaded', () => {
@@ -226,6 +237,11 @@ function initEvents() {
         window.open('/api/export/pdf', '_blank');
     });
 
+    btnOcrExtract.addEventListener('click', extractOcrText);
+    btnOcrCopy.addEventListener('click', copyOcrText);
+    btnOcrDownload.addEventListener('click', downloadOcrText);
+    ocrText.addEventListener('input', updateOcrOutputButtons);
+
     // Fit view
     btnFit.addEventListener('click', () => {
         fitOriginalView();
@@ -309,6 +325,139 @@ function uploadFile(file) {
     reader.readAsDataURL(file);
 }
 
+async function extractOcrText() {
+    if (!state.scannedImgSrc || ocrBusy) return;
+
+    ocrBusy = true;
+    btnOcrExtract.disabled = true;
+    ocrProgress.value = 0;
+    ocrProgressText.textContent = 'Preparing image...';
+    setOcrMessage('Preparing image for offline OCR...', '');
+    setBusy(true, 'Extracting text in your browser...');
+    let completed = false;
+    try {
+        const imageResponse = await fetch(state.scannedImgSrc);
+        if (!imageResponse.ok) throw new Error('Could not read the scanned image.');
+        const imageBlob = await imageResponse.blob();
+        const canvas = await preprocessOcrImage(imageBlob);
+        const worker = await getOcrWorker(ocrLanguage.value);
+        const { data } = await worker.recognize(canvas);
+        ocrText.value = data.text || '';
+        ocrText.disabled = false;
+        setOcrMessage(ocrText.value ? 'Text extracted. You can edit, copy, or download it.' : 'No text was detected.', '');
+        ocrProgress.value = 1;
+        ocrProgressText.textContent = 'Complete';
+        completed = true;
+    } catch (error) {
+        if (ocrWorker) {
+            await ocrWorker.terminate();
+            ocrWorker = null;
+        }
+        ocrWorkerPromise = null;
+        ocrProgress.value = 0;
+        ocrProgressText.textContent = 'Failed';
+        setOcrMessage(error.message || 'OCR failed. Check the local Tesseract.js assets and language data.', 'error');
+    } finally {
+        ocrBusy = false;
+        btnOcrExtract.disabled = !state.scannedImgSrc;
+        updateOcrOutputButtons();
+        setBusy(false, completed ? 'OCR completed.' : 'OCR failed.');
+    }
+}
+
+async function getOcrWorker(language) {
+    if (ocrWorker) return ocrWorker;
+    if (!window.Tesseract) {
+        throw new Error('The local Tesseract.js library could not be loaded.');
+    }
+    if (!ocrWorkerPromise) {
+        ocrWorkerPromise = window.Tesseract.createWorker(language, 1, {
+            workerPath: '/vendor/tesseract/worker.min.js',
+            corePath: '/vendor/tesseract/core/tesseract-core-lstm.wasm.js',
+            langPath: '/vendor/tesseract/lang',
+            gzip: false,
+            logger: ({ status, progress }) => {
+                if (Number.isFinite(progress)) {
+                    ocrProgress.value = Math.max(0, Math.min(1, progress));
+                    ocrProgressText.textContent = `${status || 'Loading OCR'} ${Math.round(progress * 100)}%`;
+                } else if (status) {
+                    ocrProgressText.textContent = status;
+                }
+                if (status) setOcrMessage(status, '');
+            }
+        }).then(worker => {
+            ocrWorker = worker;
+            return worker;
+        }).finally(() => {
+            ocrWorkerPromise = null;
+        });
+    }
+    return ocrWorkerPromise;
+}
+
+async function preprocessOcrImage(blob) {
+    const imageUrl = URL.createObjectURL(blob);
+    try {
+        const image = new Image();
+        image.src = imageUrl;
+        await image.decode();
+        const width = image.naturalWidth;
+        const height = image.naturalHeight;
+        if (!width || !height || width * height > 40000000) {
+            throw new Error('Image dimensions are invalid or too large for browser OCR.');
+        }
+
+        const scale = Math.min(3, 3000 / Math.max(width, height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) throw new Error('Could not prepare the image for OCR.');
+        context.filter = 'grayscale(1)';
+        context.imageSmoothingEnabled = true;
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        return canvas;
+    } finally {
+        URL.revokeObjectURL(imageUrl);
+    }
+}
+
+window.addEventListener('beforeunload', () => {
+    if (ocrWorker) ocrWorker.terminate();
+});
+
+async function copyOcrText() {
+    try {
+        await navigator.clipboard.writeText(ocrText.value);
+        setOcrMessage('Text copied to clipboard.', '');
+    } catch (error) {
+        setOcrMessage(`Could not copy text: ${error.message}`, 'error');
+    }
+}
+
+function downloadOcrText() {
+    const blob = new Blob([ocrText.value], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `ocr_text_${Date.now()}.txt`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setOcrMessage('Text file downloaded.', '');
+}
+
+function updateOcrOutputButtons() {
+    const hasText = ocrText.value.trim().length > 0;
+    btnOcrCopy.disabled = !hasText;
+    btnOcrDownload.disabled = !hasText;
+}
+
+function setOcrMessage(message, type) {
+    ocrMessage.textContent = message;
+    ocrMessage.classList.toggle('error', type === 'error');
+}
+
 // === Response Handler ===
 function handleScanResponse(data) {
     if (!data.success) {
@@ -346,6 +495,13 @@ function handleScanResponse(data) {
         scannedPlaceholder.style.display = 'none';
         scannedMeta.textContent = `${data.scannedWidth}x${data.scannedHeight} px`;
         resetScannedView();
+        ocrText.value = '';
+        ocrText.disabled = false;
+        ocrProgress.value = 0;
+        ocrProgressText.textContent = 'Ready';
+        btnOcrExtract.disabled = false;
+        setOcrMessage('Scanned output ready. Select Extract Text to run offline OCR.', '');
+        updateOcrOutputButtons();
     }
 }
 
